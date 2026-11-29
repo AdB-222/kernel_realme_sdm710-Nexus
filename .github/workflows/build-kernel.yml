@@ -1,0 +1,205 @@
+# Build NetHunter boot.img RMX1851 - WN722N v1 (v16 Nexus clean, from scratch)
+#
+# MULAI DARI 0: fork dari source kernel Nexus, bukan HyperTeam / kssrao.
+#   Source : https://github.com/App-tester-ANAGHA/kernel_realme_sdm710-Nexus
+#   Fork   : https://github.com/AdB-222/kernel_realme_sdm710-Nexus (branch staging)
+#   Branch : staging (commit 22b3f5c, kernel 4.9.325)
+#   Defconfig: RMX1971-stock_defconfig
+#     -> LOCALVERSION="~*~LawRun*0.3_Sk*" = SAMA PERSIS dengan zip Nexus-4.9.327
+#        yang WiFi-nya tidak mati saat di-flash. Jadi ini defconfig yang dipakai
+#        pembuat Nexus sendiri.
+#   qcacld : 5.2.022.10G = SAMA dengan Liquid 4.9.315 (alasan WiFi tidak mati)
+#
+# Pelajaran dari v10-v15 yang dipertahankan:
+#   - ATH/ATH9K_HTC =m (module), BUKAN =y -> v11 gagal link (simbol htc_* ganda
+#     dengan qcacld-3.0 built-in). Dongle di-load manual via insmod setelah flash.
+#   - DTB dari build sendiri, BUKAN DTB Liquid -> v12 bootloop karena DTB Liquid.
+#   - build-essential + binutils dari awal, HOSTCC=gcc / HOSTLD=ld
+#     -> v14 gagal 'cannot find ld'.
+#   - TIDAK ADA step gcc-wrapper.py -> repo Nexus tidak punya file itu
+#     (seperti kssrao), dan v14 gagal karena guard `if` yang tidak ditutup.
+#   - TIDAK ADA repack di workflow ini: workflow hanya build kernel.
+#     Repack dilakukan Flint di chat (seperti v10) dari Image.gz-dtb yang
+#     user kirim, memakai header/cmdline folk_patched yang sudah ada di sini.
+#   - new-boot.img TIDAK ada patch root -> patch ulang Magisk/APatch setelah flash.
+#   - Backup Boot+Dtbo di TWRP WAJIB sebelum flash.
+#
+# Yang harus ada di repo fork (branch staging, root):
+#   - .github/workflows/build-kernel.yml : file ini.
+#   - stock-boot.img TIDAK dipakai sama sekali: tidak di-upload, tidak
+#     di-download. Workflow ini build kernel lalu PACK jadi ZIP AnyKernel3
+#     siap flash (seperti v9 yang sudah terbukti bisa flash dan boot):
+#     zip berisi Image.gz-dtb + modules ath*.ko, di-flash lewat TWRP
+#     Install Zip. AnyKernel3 di HP yang unpack boot.img yang sedang
+#     dipakai lalu ganti kernelnya (split_boot/flash_boot), jadi tidak
+#     butuh stock-boot.img di workflow.
+#
+# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v16 Nexus clean)
+#   > Run workflow > Run workflow. Tunggu ~8 menit. Kalau hijau, download artifact
+#   'kernel-rmx1851-nethunter-wn722n' - di dalamnya ada file ZIP SIAP FLASH
+#   'RMX1851-Nethunter-Nexus-v16.zip'. Flash zip itu lewat TWRP Install Zip
+#   (backup Boot+Dtbo dulu, wajib). Kalau merah, kirim NAMA STEP yang merah
+#   saja - v16 otomatis upload build-log.
+
+name: Build NetHunter boot.img RMX1851 - WN722N v1 (v16 Nexus clean)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 1. Checkout repo (fork Nexus, branch staging)
+        uses: actions/checkout@v4
+        with:
+          ref: staging
+
+      - name: 2. Install build tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y build-essential binutils gcc g++ libc6-dev git ccache python3 python-is-python3 bc bison flex libssl-dev libelf-dev
+          which gcc ld
+          gcc --version | head -1
+          ld --version | head -1
+
+      - name: 3. Clone GCC 4.9 toolchains
+        run: |
+          git clone --depth 1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 toolchain-aarch64
+          git clone --depth 1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 toolchain-arm
+          ls toolchain-aarch64/bin/aarch64-linux-android-gcc
+          ls toolchain-arm/bin/arm-linux-androideabi-gcc
+
+      - name: 4. Configure kernel (RMX1971-stock_defconfig + NetHunter)
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=$PWD/toolchain-aarch64/bin/aarch64-linux-android-
+          export CROSS_COMPILE_ARM32=$PWD/toolchain-arm/bin/arm-linux-androideabi-
+          export HOSTCC=gcc
+          export HOSTLD=ld
+          which gcc ld
+          make O=out ARCH=arm64 RMX1971-stock_defconfig
+          ./scripts/config --file out/.config \
+            -e CONFIG_MAC80211 \
+            -e CONFIG_CFG80211 \
+            -e CONFIG_PACKET \
+            -e CONFIG_WIREGUARD \
+            -e CONFIG_USB_CONFIGFS_F_HID \
+            -e CONFIG_USB_CONFIGFS_F_FS \
+            -e CONFIG_FW_LOADER_USER_HELPER \
+            -e CONFIG_FW_LOADER_USER_HELPER_FALLBACK \
+            -e CONFIG_QCA_CLD_WLAN \
+            -e CONFIG_CNSS_GENL \
+            -e CONFIG_CNSS_UTILS \
+            -e CONFIG_ICNSS \
+            -e CONFIG_WCNSS_MEM_PRE_ALLOC \
+            -m CONFIG_ATH \
+            -m CONFIG_ATH_COMMON \
+            -m CONFIG_ATH9K_HW \
+            -m CONFIG_ATH9K_COMMON \
+            -m CONFIG_ATH9K_HTC \
+            -d CONFIG_ANDROID_PARANOID_NETWORK
+          make O=out ARCH=arm64 olddefconfig
+          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=" out/.config
+
+      - name: 5. Build kernel
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=$PWD/toolchain-aarch64/bin/aarch64-linux-android-
+          export CROSS_COMPILE_ARM32=$PWD/toolchain-arm/bin/arm-linux-androideabi-
+          export HOSTCC=gcc
+          export HOSTLD=ld
+          make O=out ARCH=arm64 -j$(nproc) Image.gz-dtb 2>&1 | tee build.log
+          make O=out ARCH=arm64 -j$(nproc) modules 2>&1 | tee -a build.log
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
+          mkdir -p modules
+          find out -name "ath.ko" -o -name "ath9k_hw.ko" -o -name "ath9k_common.ko" -o -name "ath9k_htc.ko" -o -name "mac80211.ko" | while read f; do cp -v "$f" modules/; done
+          ls -lh modules/
+
+      - name: 6. Show build errors on failure
+        if: failure()
+        run: |
+          echo "=== ERROR LINES ==="
+          grep -i -E "error:|Error [0-9]|fatal|undefined|multiple definition" build.log | head -40
+          echo "=== TAIL ==="
+          tail -60 build.log
+
+      - name: 7. Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: 8. Pack flashable AnyKernel3 zip (siap flash, seperti v9)
+        if: success()
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel
+          cp out/arch/arm64/boot/Image.gz-dtb anykernel/
+          mkdir -p anykernel/modules/system/lib/modules
+          cp modules/*.ko anykernel/modules/system/lib/modules/ 2>/dev/null || true
+          ls -lh anykernel/modules/system/lib/modules/
+          cd anykernel
+          # Samakan perilaku ak3-core dengan versi lama (Liquid/Nexus):
+          # jangan abort kalau ramdisk tidak ketemu, cuma echo lalu lanjut.
+          # Boot.img NusantaraROM Android 13 tidak punya ramdisk
+          # (ramdisk ada di vendor_boot), jadi ini wajib.
+          if grep -q 'No ramdisk found to unpack' tools/ak3-core.sh; then
+            sed -i 's/abort "No ramdisk found to unpack[^"]*"/echo "No ramdisk found to unpack. Continuing (Liquid-style)..."/' tools/ak3-core.sh || true
+            grep -n "No ramdisk found" tools/ak3-core.sh || true
+          fi
+          # anykernel.sh: devicecheck + BLOCK persis Liquid/Nexus,
+          # split_boot/flash_boot untuk Android 13 (tanpa unpack ramdisk).
+          cat > anykernel.sh << 'AKEOF'
+          ### AnyKernel3 Ramdisk Mod Script
+          ## RMX1851 NetHunter Nexus WN722N v1
+          ### AnyKernel setup
+          properties() { '
+          kernel.string=RMX1851-Nethunter-Nexus-WN722Nv1 by AdB-222
+          do.devicecheck=1
+          do.modules=1
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=RMX1851
+          device.name2=RMX1971
+          device.name3=RMX1971CN
+          device.name4=
+          device.name5=
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; } # end properties
+          ### AnyKernel install
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          } # end attributes
+          BLOCK=/dev/block/by-name/boot;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+          . tools/ak3-core.sh;
+          split_boot;
+          flash_boot;
+          ## end boot install
+          AKEOF
+          grep -E "^BLOCK=|split_boot|flash_boot" anykernel.sh
+          zip -r9 ../RMX1851-Nethunter-Nexus-v16.zip * -x .git README.md
+          cd ..
+          ls -lh RMX1851-Nethunter-Nexus-v16.zip
+          unzip -l RMX1851-Nethunter-Nexus-v16.zip | head -25
+
+      - name: 9. Upload artifact (zip siap flash + Image mentah)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-rmx1851-nethunter-wn722n
+          path: |
+            RMX1851-Nethunter-Nexus-v16.zip
+            out/arch/arm64/boot/Image.gz-dtb
