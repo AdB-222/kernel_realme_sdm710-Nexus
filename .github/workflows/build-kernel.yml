@@ -1,22 +1,20 @@
-# Build NetHunter boot.img RMX1851 - WN722N v1 (v19 Nexus clean, from scratch)
+# Build NetHunter boot.img RMX1851 - WN722N v1 (v20 Nexus clean, from scratch)
 #
-# v19 = v18 + 2 patch source lagi (pola yang SAMA: deklarasi yang dijaga
+# v20 = v19 + 1 patch source lagi (pola yang SAMA: deklarasi yang dijaga
 # #ifdef CONFIG_PRODUCT_REALME_SDM710 dipakai kode yang TIDAK dijaga guard
 # itu, sementara confignya MATI seperti di build asli Nexus).
-#   Error baru di run v18 (step 6):
-#   - mm/slub.c:2516 'total_objects' tidak ada di struct kmem_cache_node.
-#     Ini efek samping patch v18: helper node_nr_objs() sudah dibuka,
-#     tapi FIELD total_objects di mm/slab.h masih dijaga guard yang sama.
-#     Patch: tambah "|| defined(CONFIG_SLABINFO)" ke guard di mm/slab.h
-#     juga (perhatikan: di slab.h ada SPASI setelah "defined ").
-#   - fs/sdcardfs/dev.c:154,183 'oppo_flags' tidak ada di struct
-#     sdcardfs_inode_data + 'OPPO_PICTURE_BASE' tidak dikenal. Field dan
-#     5 define OPPO_PICTURE_* di fs/sdcardfs/sdcardfs.h dijaga
-#     "#ifdef CONFIG_PRODUCT_REALME_SDM710", padahal dipakai dev.c yang
-#     TIDAK dijaga. Patch: buka kedua guard itu di sdcardfs.h (define
-#     cuma konstanta, field cuma 4 byte; kode yang SET flag-nya di
-#     derived_perm.c tetap dijaga, jadi flag selalu 0 dan fitur
-#     rename-record itu inert - aman).
+#   Error baru di run v19 (step 6, HANYA 1 file yang gagal):
+#   - mm/memory_monitor.c:74,112 'current_is_fg' tidak dikenal.
+#     Fungsi itu didefinisikan di include/linux/cred_oppo.h, TAPI
+#     SELURUH isi file itu ada di dalam "#ifdef
+#     CONFIG_PRODUCT_REALME_SDM710" - jadi kalau confignya mati, file
+#     itu tidak mendefinisikan apa-apa, padahal memory_monitor.c
+#     memanggilnya tanpa guard. Patch: tambah cabang #else di guard
+#     luar cred_oppo.h yang mendefinisikan versi stub (return 0) untuk
+#     current_is_fg() dan task_is_fg() - jadi kalau SDM710 mati, yang
+#     dipakai stub aman itu (semua dianggap bukan foreground, counter
+#     fg di memory_monitor tetap 0). Kalau SDM710 hidup, perilaku lama
+#     tidak berubah.
 #
 # MULAI DARI 0: fork dari source kernel Nexus, bukan HyperTeam / kssrao.
 #   Source : https://github.com/App-tester-ANAGHA/kernel_realme_sdm710-Nexus
@@ -68,14 +66,14 @@
 #     dipakai lalu ganti kernelnya (split_boot/flash_boot), jadi tidak
 #     butuh stock-boot.img di workflow.
 #
-# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v19 Nexus clean)
+# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v20 Nexus clean)
 #   > Run workflow > Run workflow. Tunggu ~8 menit. Kalau hijau, download artifact
 #   'kernel-rmx1851-nethunter-wn722n' - di dalamnya ada file ZIP SIAP FLASH
-#   'RMX1851-Nethunter-Nexus-v19.zip'. Flash zip itu lewat TWRP Install Zip
+#   'RMX1851-Nethunter-Nexus-v20.zip'. Flash zip itu lewat TWRP Install Zip
 #   (backup Boot+Dtbo dulu, wajib). Kalau merah, kirim NAMA STEP yang merah
-#   saja - v19 otomatis upload build-log.
+#   saja - v20 otomatis upload build-log.
 
-name: Build NetHunter boot.img RMX1851 - WN722N v1 (v19 Nexus clean)
+name: Build NetHunter boot.img RMX1851 - WN722N v1 (v20 Nexus clean)
 
 on:
   workflow_dispatch:
@@ -205,6 +203,18 @@ jobs:
               "#ifdef CONFIG_PRODUCT_REALME_SDM710\n\tunsigned int oppo_flags;\n#endif /* CONFIG_PRODUCT_REALME_SDM710 */",
               "\tunsigned int oppo_flags;",
               "sdcardfs.h oppo_flags field")
+
+          # v20 - pola yang sama, 1 file baru dari error run v19:
+          #   include/linux/cred_oppo.h - SELURUH isi file (termasuk
+          #   versi stub current_is_fg/task_is_fg) ada di dalam
+          #   "#ifdef CONFIG_PRODUCT_REALME_SDM710", padahal
+          #   mm/memory_monitor.c memanggil current_is_fg() tanpa
+          #   guard. Patch: tambah cabang #else yang mendefinisikan
+          #   stub (return 0) kalau SDM710 mati.
+          patch("include/linux/cred_oppo.h",
+              "#endif /*CONFIG_PRODUCT_REALME_SDM710*/",
+              "#else\nstatic inline int current_is_fg(void)\n{\n\treturn 0;\n}\n\n\nstatic inline int task_is_fg(struct task_struct *tsk)\n{\n\treturn 0;\n}\n#endif /*CONFIG_PRODUCT_REALME_SDM710*/",
+              "cred_oppo.h current_is_fg/task_is_fg stubs")
           PYEOF
           grep -n "hung_long_and_fatal_signal_pending" include/linux/sched.h | head -3
           grep -n "PF_OPPO_KILLING" include/linux/sched.h | head -3
@@ -407,10 +417,10 @@ jobs:
           ## end boot install
           AKEOF
           grep -E "^BLOCK=|split_boot|flash_boot" anykernel.sh
-          zip -r9 ../RMX1851-Nethunter-Nexus-v19.zip * -x .git README.md
+          zip -r9 ../RMX1851-Nethunter-Nexus-v20.zip * -x .git README.md
           cd ..
-          ls -lh RMX1851-Nethunter-Nexus-v19.zip
-          unzip -l RMX1851-Nethunter-Nexus-v19.zip | head -25
+          ls -lh RMX1851-Nethunter-Nexus-v20.zip
+          unzip -l RMX1851-Nethunter-Nexus-v20.zip | head -25
 
       - name: 10. Upload artifact (zip siap flash + Image mentah)
         if: success()
@@ -418,5 +428,5 @@ jobs:
         with:
           name: kernel-rmx1851-nethunter-wn722n
           path: |
-            RMX1851-Nethunter-Nexus-v19.zip
+            RMX1851-Nethunter-Nexus-v20.zip
             out/arch/arm64/boot/Image.gz-dtb
