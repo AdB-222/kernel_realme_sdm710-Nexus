@@ -1,20 +1,28 @@
 # Build NetHunter boot.img RMX1851 - WN722N v1 (v20 Nexus clean, from scratch)
 #
-# v20 = v19 + 1 patch source lagi (pola yang SAMA: deklarasi yang dijaga
-# #ifdef CONFIG_PRODUCT_REALME_SDM710 dipakai kode yang TIDAK dijaga guard
-# itu, sementara confignya MATI seperti di build asli Nexus).
-#   Error baru di run v19 (step 6, HANYA 1 file yang gagal):
-#   - mm/memory_monitor.c:74,112 'current_is_fg' tidak dikenal.
-#     Fungsi itu didefinisikan di include/linux/cred_oppo.h, TAPI
-#     SELURUH isi file itu ada di dalam "#ifdef
-#     CONFIG_PRODUCT_REALME_SDM710" - jadi kalau confignya mati, file
-#     itu tidak mendefinisikan apa-apa, padahal memory_monitor.c
-#     memanggilnya tanpa guard. Patch: tambah cabang #else di guard
-#     luar cred_oppo.h yang mendefinisikan versi stub (return 0) untuk
-#     current_is_fg() dan task_is_fg() - jadi kalau SDM710 mati, yang
-#     dipakai stub aman itu (semua dianggap bukan foreground, counter
-#     fg di memory_monitor tetap 0). Kalau SDM710 hidup, perilaku lama
-#     tidak berubah.
+# v21 = v20 + 8 patch source lagi (pola yang SAMA, tapi kali ini
+# 1 file gagal dengan BANYAK simbol hilang sekaligus).
+#   Error baru di run v20 (step 6, HANYA 1 file yang gagal):
+#   - mm/process_mm_reclaim.c:27,32-40,47,52,63,66,70-72,147 -
+#     'reclaimed_task', 'PR_TASK_DIE', 'rwsem_is_wlocked',
+#     'PR_SEM_OUT', 'PR_TASK_FG', 'PR_TASK_RUN', 'PR_TIME_OUT',
+#     'current_is_reclaimer', 'task_struct->reclaim', 'PR_ADDR_OVER',
+#     'reclaim_task_write' semua tidak dikenal.
+#     Semua simbol itu didefinisikan di header TAPI dijaga guard
+#     SDM710, sementara CONFIG_PROCESS_RECLAIM=y di defconfig DAN di
+#     config asli Nexus (jadi guard luarnya terpenuhi, cuma guard
+#     SDM710-nya yang mematikan). Patch: buka guard SDM710 di 5 file -
+#     include/linux/mm.h (field reclaimed_task + deklarasi
+#     reclaim_task_write + 8 define PR_*), include/linux/rwsem.h
+#     (rwsem_is_wlocked), include/linux/sched.h (union reclaim_limit,
+#     PF_RECLAIM_SHRINK + current_is_reclaimer, field reclaim di
+#     task_struct), fs/proc/task_mmu.c (DEFINISI reclaim_task_write
+#     dipindah keluar guard - definisinya juga dijaga SDM710, jadi
+#     kalau cuma deklarasi yang dibuka, nanti link akan gagal
+#     "undefined reference"; fungsi reclaim_write yang memanggilnya
+#     tetap dijaga seperti semula, jadi struktur #else-nya utuh).
+#     PF_RECLAIM_SHRINK 0x10000000 adalah bit kosong di daftar PF_*
+#     (di antara 0x08000000 dan 0x20000000), aman.
 #
 # MULAI DARI 0: fork dari source kernel Nexus, bukan HyperTeam / kssrao.
 #   Source : https://github.com/App-tester-ANAGHA/kernel_realme_sdm710-Nexus
@@ -66,14 +74,14 @@
 #     dipakai lalu ganti kernelnya (split_boot/flash_boot), jadi tidak
 #     butuh stock-boot.img di workflow.
 #
-# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v20 Nexus clean)
+# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v21 Nexus clean)
 #   > Run workflow > Run workflow. Tunggu ~8 menit. Kalau hijau, download artifact
 #   'kernel-rmx1851-nethunter-wn722n' - di dalamnya ada file ZIP SIAP FLASH
-#   'RMX1851-Nethunter-Nexus-v20.zip'. Flash zip itu lewat TWRP Install Zip
+#   'RMX1851-Nethunter-Nexus-v21.zip'. Flash zip itu lewat TWRP Install Zip
 #   (backup Boot+Dtbo dulu, wajib). Kalau merah, kirim NAMA STEP yang merah
 #   saja - v20 otomatis upload build-log.
 
-name: Build NetHunter boot.img RMX1851 - WN722N v1 (v20 Nexus clean)
+name: Build NetHunter boot.img RMX1851 - WN722N v1 (v21 Nexus clean)
 
 on:
   workflow_dispatch:
@@ -215,6 +223,56 @@ jobs:
               "#endif /*CONFIG_PRODUCT_REALME_SDM710*/",
               "#else\nstatic inline int current_is_fg(void)\n{\n\treturn 0;\n}\n\n\nstatic inline int task_is_fg(struct task_struct *tsk)\n{\n\treturn 0;\n}\n#endif /*CONFIG_PRODUCT_REALME_SDM710*/",
               "cred_oppo.h current_is_fg/task_is_fg stubs")
+
+          # v21 - pola yang sama, 1 file baru dari error run v20:
+          #   mm/process_mm_reclaim.c - semua simbol reclaim dijaga
+          #   SDM710 padahal CONFIG_PROCESS_RECLAIM=y (defconfig DAN
+          #   config asli). Buka guard SDM710-nya di 5 file:
+          # 1) mm.h - field reclaimed_task (guard luar SDM710 dibuang,
+          #    guard dalam PROCESS_RECLAIM_ENHANCE dipertahankan)
+          patch("include/linux/mm.h",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\n#ifdef CONFIG_PROCESS_RECLAIM_ENHANCE\n\t/* Kui.Zhang@PSW.BSP.Kernel.Performance, 2018-11-07,\n\t * flag that relcaim inactive pages only */\n\tbool inactive_lru;\n#endif\n\t/* robin.ren@PSW.BSP.Kernel.Performance, 2019-03-13,\n\t * the target reclaimed process\n\t */\n\tstruct task_struct *reclaimed_task;\n#endif\n};",
+              "#ifdef CONFIG_PROCESS_RECLAIM_ENHANCE\n\t/* Kui.Zhang@PSW.BSP.Kernel.Performance, 2018-11-07,\n\t * flag that relcaim inactive pages only */\n\tbool inactive_lru;\n#endif\n\t/* robin.ren@PSW.BSP.Kernel.Performance, 2019-03-13,\n\t * the target reclaimed process\n\t */\n\tstruct task_struct *reclaimed_task;\n};",
+              "mm.h reclaimed_task field")
+          # 2) mm.h - deklarasi reclaim_task_write + 8 define PR_*
+          patch("include/linux/mm.h",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\n/* Kui.Zhang@PSW.BSP.Kernel.Performance, 2019-01-01,\n * Extract the reclaim core code from task_mmu.c for /proc/process_reclaim*/\nextern ssize_t reclaim_task_write(struct task_struct* task,\n\t\tchar *buffer);\n\n#define PR_PASS\t\t0\n#define PR_SEM_OUT\t1\n#define PR_TASK_FG\t2\n#define PR_TIME_OUT\t3\n#define PR_ADDR_OVER\t4\n#define PR_FULL\t\t5\n#define PR_TASK_RUN\t6\n#define PR_TASK_DIE\t7\n#endif /* CONFIG_PRODUCT_REALME_SDM710 */\n#endif /* CONFIG_PROCESS_RECLAIM */",
+              "/* Kui.Zhang@PSW.BSP.Kernel.Performance, 2019-01-01,\n * Extract the reclaim core code from task_mmu.c for /proc/process_reclaim*/\nextern ssize_t reclaim_task_write(struct task_struct* task,\n\t\tchar *buffer);\n\n#define PR_PASS\t\t0\n#define PR_SEM_OUT\t1\n#define PR_TASK_FG\t2\n#define PR_TIME_OUT\t3\n#define PR_ADDR_OVER\t4\n#define PR_FULL\t\t5\n#define PR_TASK_RUN\t6\n#define PR_TASK_DIE\t7\n#endif /* CONFIG_PROCESS_RECLAIM */",
+              "mm.h reclaim_task_write + PR_* defines")
+          # 3) rwsem.h - rwsem_is_wlocked
+          patch("include/linux/rwsem.h",
+              "#if defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_PROCESS_RECLAIM)\nstatic inline int rwsem_is_wlocked(struct rw_semaphore *sem)",
+              "#if defined(CONFIG_PROCESS_RECLAIM)\nstatic inline int rwsem_is_wlocked(struct rw_semaphore *sem)",
+              "rwsem.h rwsem_is_wlocked")
+          # 4) sched.h - definisi union reclaim_limit
+          patch("include/linux/sched.h",
+              "#if defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_PROCESS_RECLAIM)\nunion reclaim_limit {",
+              "#if defined(CONFIG_PROCESS_RECLAIM)\nunion reclaim_limit {",
+              "sched.h union reclaim_limit")
+          # 5) sched.h - PF_RECLAIM_SHRINK + current_is_reclaimer
+          patch("include/linux/sched.h",
+              "#if defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_PROCESS_RECLAIM)\n#define PF_RECLAIM_SHRINK\t0x10000000",
+              "#if defined(CONFIG_PROCESS_RECLAIM)\n#define PF_RECLAIM_SHRINK\t0x10000000",
+              "sched.h PF_RECLAIM_SHRINK + current_is_reclaimer")
+          # 6) sched.h - field reclaim di struct task_struct
+          patch("include/linux/sched.h",
+              "#if defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_PROCESS_RECLAIM)\n\tunion reclaim_limit reclaim;\n#endif",
+              "#if defined(CONFIG_PROCESS_RECLAIM)\n\tunion reclaim_limit reclaim;\n#endif",
+              "sched.h task_struct reclaim field")
+          # 7) task_mmu.c - DEFINISI reclaim_task_write keluar dari
+          #    guard (hapus #ifdef di atasnya; definisi ini juga
+          #    dijaga SDM710, kalau tidak dibuka link akan gagal)
+          patch("fs/proc/task_mmu.c",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\nssize_t reclaim_task_write(struct task_struct* task, char *buffer)",
+              "ssize_t reclaim_task_write(struct task_struct* task, char *buffer)",
+              "task_mmu.c reclaim_task_write definition")
+          # 8) task_mmu.c - buka guard SDM710 tepat sebelum fungsi
+          #    reclaim_write (yang memanggilnya tetap dijaga, struktur
+          #    #else di bawahnya tetap utuh)
+          patch("fs/proc/task_mmu.c",
+              "out_err:\n\treturn -EINVAL;\n}\n\nstatic ssize_t reclaim_write(struct file *file, const char __user *buf,",
+              "out_err:\n\treturn -EINVAL;\n}\n\n#ifdef CONFIG_PRODUCT_REALME_SDM710\nstatic ssize_t reclaim_write(struct file *file, const char __user *buf,",
+              "task_mmu.c reclaim_write guard")
           PYEOF
           grep -n "hung_long_and_fatal_signal_pending" include/linux/sched.h | head -3
           grep -n "PF_OPPO_KILLING" include/linux/sched.h | head -3
@@ -417,10 +475,10 @@ jobs:
           ## end boot install
           AKEOF
           grep -E "^BLOCK=|split_boot|flash_boot" anykernel.sh
-          zip -r9 ../RMX1851-Nethunter-Nexus-v20.zip * -x .git README.md
+          zip -r9 ../RMX1851-Nethunter-Nexus-v21.zip * -x .git README.md
           cd ..
-          ls -lh RMX1851-Nethunter-Nexus-v20.zip
-          unzip -l RMX1851-Nethunter-Nexus-v20.zip | head -25
+          ls -lh RMX1851-Nethunter-Nexus-v21.zip
+          unzip -l RMX1851-Nethunter-Nexus-v21.zip | head -25
 
       - name: 10. Upload artifact (zip siap flash + Image mentah)
         if: success()
@@ -428,5 +486,5 @@ jobs:
         with:
           name: kernel-rmx1851-nethunter-wn722n
           path: |
-            RMX1851-Nethunter-Nexus-v20.zip
+            RMX1851-Nethunter-Nexus-v21.zip
             out/arch/arm64/boot/Image.gz-dtb
