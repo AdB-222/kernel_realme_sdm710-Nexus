@@ -105,15 +105,24 @@ jobs:
             -m CONFIG_ATH9K_COMMON \
             -m CONFIG_ATH9K_HTC \
             -d CONFIG_ANDROID_PARANOID_NETWORK
+          # Dua simbol ini tidak punya nilai default di Kconfig Nexus
+          # (arch/arm64/Kconfig: "Use 0 if you are unsure"), jadi harus
+          # diisi manual - kalau tidak, oldconfig bertanya tanpa henti
+          # dan step ini menggantung selamanya (terbukti di run #2).
+          ./scripts/config --file out/.config \
+            --set-val CONFIG_LITTLE_CPU_MASK 0 \
+            --set-val CONFIG_BIG_CPU_MASK 0
           make O=out ARCH=arm64 olddefconfig
           # RMX1971-stock_defconfig tidak lengkap untuk Kconfig di branch
-          # staging: ada simbol BARU tanpa nilai (mis. LITTLE_CPU_MASK),
-          # sehingga silentoldconfig di step build bertanya secara interaktif
-          # lalu abort ("Console input/output is redirected").
-          # Jawab semua pertanyaan dengan default (Enter) via oldconfig:
-          yes "" | make O=out ARCH=arm64 oldconfig
+          # staging: ada simbol BARU tanpa nilai, sehingga silentoldconfig
+          # di step build bertanya secara interaktif lalu abort
+          # ("Console input/output is redirected").
+          # Jawab semua pertanyaan dengan default (Enter) via oldconfig.
+          # timeout 300: pengaman, supaya kalau ada prompt yang menolak
+          # jawaban kosong, step gagal cepat (bukan menggantung berjam-jam).
+          timeout 300 bash -c 'yes "" | make O=out ARCH=arm64 oldconfig'
           make O=out ARCH=arm64 olddefconfig
-          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=" out/.config
+          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=|CONFIG_LITTLE_CPU_MASK=|CONFIG_BIG_CPU_MASK=" out/.config
 
       - name: 5. Build kernel
         run: |
