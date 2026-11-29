@@ -133,6 +133,26 @@ jobs:
             -m CONFIG_ATH9K_COMMON \
             -m CONFIG_ATH9K_HTC \
             -d CONFIG_ANDROID_PARANOID_NETWORK
+          # FIX run #6 (step 5 gagal di mm/oom_kill.c, fs/super.c, kernel/sysctl.c):
+          #   "error: implicit declaration of function
+          #    'hung_long_and_fatal_signal_pending'" dan
+          #   "error: use of undeclared identifier 'tcp_hashinfo'"
+          # Penyebab: kode Realme/OPPO di kernel ini dijaga oleh
+          #   #ifdef CONFIG_PRODUCT_REALME_SDM710
+          # (deklarasi di include/linux/sched.h:3781, dan
+          #  #include <net/tcp.h> di kernel/sysctl.c:70). Tapi defconfig
+          # RMX1971-stock_defconfig TIDAK mengaktifkan config itu, jadi
+          # deklarasinya tersembunyi sementara kode yang memakainya tetap
+          # di-compile -> error. Build asli Nexus (zip 4.9.327) pasti
+          # mengaktifkannya, kalau tidak zip itu tidak akan pernah jadi.
+          # WAJIB aktifkan keduanya: SDM710 berada di dalam
+          # "if PRODUCT_REALME" (arch/arm64/realme/Kconfig), jadi kalau
+          # cuma SDM710 yang di-set, olddefconfig akan membuangnya lagi.
+          # Choice "Realme device" otomatis memilih RMX1901 (satu-satunya
+          # pilihan, Realme X) - tidak apa-apa, itu kode SDM710-Common.
+          ./scripts/config --file out/.config \
+            -e CONFIG_PRODUCT_REALME \
+            -e CONFIG_PRODUCT_REALME_SDM710
           # FIX run #4 (step 5 gagal di scripts/mod/empty.o):
           #   "real-aarch64-linux-android-gcc: error: unrecognized command
           #    line option '-mllvm'" (+ semua '-polly-*')
@@ -175,7 +195,7 @@ jobs:
           # jawaban kosong, step gagal cepat (bukan menggantung berjam-jam).
           timeout 300 bash -c 'yes "" | make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- oldconfig'
           make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=|CONFIG_LITTLE_CPU_MASK=|CONFIG_BIG_CPU_MASK=" out/.config
+          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=|CONFIG_LITTLE_CPU_MASK=|CONFIG_BIG_CPU_MASK=|CONFIG_PRODUCT_REALME_SDM710=|CONFIG_PRODUCT_REALME=" out/.config
 
       - name: 5. Build kernel
         run: |
