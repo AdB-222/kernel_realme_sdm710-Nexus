@@ -1,20 +1,26 @@
-# Build NetHunter boot.img RMX1851 - WN722N v1 (v17 Nexus clean, from scratch)
+# Build NetHunter boot.img RMX1851 - WN722N v1 (v18 Nexus clean, from scratch)
 #
-# v17 = v16 yang sudah HIJAU, dengan SATU perubahan: CONFIG_PRODUCT_REALME
-# DIMATIKAN lagi (kembali seperti config asli pembuat Nexus).
-#   Bukti: config ASLI dari zip Nexus-4.9.327 (dibaca dari IKCONFIG di dalam
-#   Image.gz-dtb zip itu) TIDAK mengandung CONFIG_PRODUCT_REALME sama sekali -
-#   jadi build asli yang bisa boot itu TIDAK PERNAH mengaktifkannya.
-#   v16 mengaktifkannya (fix run #6) dan hasilnya BOOTLOOP saat di-flash
-#   (2026-11-29). Config itu mengaktifkan kode khusus Realme X (RMX1901)
-#   yang tidak cocok di RMX1851 - itulah tersangka utama bootloop v16.
-#   Error compile run #6 yang dulu diatasi dengan config itu, di v17 diatasi
-#   dengan PATCH SOURCE (step 2): buka 2 penjaga #ifdef di
-#   include/linux/sched.h dan kernel/sysctl.c, supaya deklarasinya terlihat
-#   tanpa harus mengaktifkan config Realme-nya.
-#   LITTLE/BIG_CPU_MASK tetap 0: Kconfig Nexus sendiri menulis "Use 0 if you
-#   are unsure, which just results in this storing the bitmask of all
-#   available CPUs" - 0 itu aman, bukan penyebab bootloop.
+# v18 = v17 + 2 patch source lagi (pola yang SAMA seperti v17: deklarasi
+# yang dijaga #ifdef CONFIG_PRODUCT_REALME_SDM710 dipakai kode yang TIDAK
+# dijaga guard itu, sementara confignya MATI seperti di build asli Nexus).
+#   Error baru di run v17 (step 6):
+#   - mm/slub.c:5972 'node_nr_objs' / 'count_free' tidak dikenal.
+#     Definisi keduanya di slub.c:2508 dijaga
+#     "#if SLUB_DEBUG || (SDM710 && SLAB_STAT_DEBUG)", padahal dipakai
+#     get_slabinfo() yang dijaga CONFIG_SLABINFO (=y). Patch: tambah
+#     "|| defined(CONFIG_SLABINFO)" ke guard itu. (Guard ke-2 yang sama
+#     di slub.c:3478 TIDAK disentuh: itu init list `full` yang memang
+#     tidak dipakai kalau statistik mati - sama seperti build asli.)
+#   - fs/ext4/discard.c: 'struct discard_policy' incomplete + 
+#     'ext4_utilization' tidak dikenal. Definisi keduanya di fs/ext4/ext4.h
+#     dijaga "#if SDM710 && EXT4_ASYNC_DISCARD_SUPPORT", padahal dipakai
+#     discard.c yang TIDAK dijaga guard. Patch: buang bagian SDM710 dari
+#     guard itu di SEMUA 5 tempat di ext4.h (bukan cuma 2 yang kelihatan
+#     di log - error discard.c terpotong di 20 error oleh -ferror-limit,
+#     jadi 3 tempat lain - #include "discard.h", #define
+#     EXT4_MOUNT_ASYNC_DISCARD, field dcc_info/last_time/interval_time
+#     di struct ext4_sb_info - bisa jadi error tersembunyi di baliknya).
+#     Guard ASYNC_DISCARD_SUPPORT-nya dipertahankan (fitur itu =y).
 #
 # MULAI DARI 0: fork dari source kernel Nexus, bukan HyperTeam / kssrao.
 #   Source : https://github.com/App-tester-ANAGHA/kernel_realme_sdm710-Nexus
@@ -66,14 +72,14 @@
 #     dipakai lalu ganti kernelnya (split_boot/flash_boot), jadi tidak
 #     butuh stock-boot.img di workflow.
 #
-# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v17 Nexus clean)
+# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v18 Nexus clean)
 #   > Run workflow > Run workflow. Tunggu ~8 menit. Kalau hijau, download artifact
 #   'kernel-rmx1851-nethunter-wn722n' - di dalamnya ada file ZIP SIAP FLASH
-#   'RMX1851-Nethunter-Nexus-v17.zip'. Flash zip itu lewat TWRP Install Zip
+#   'RMX1851-Nethunter-Nexus-v18.zip'. Flash zip itu lewat TWRP Install Zip
 #   (backup Boot+Dtbo dulu, wajib). Kalau merah, kirim NAMA STEP yang merah
-#   saja - v17 otomatis upload build-log.
+#   saja - v18 otomatis upload build-log.
 
-name: Build NetHunter boot.img RMX1851 - WN722N v1 (v17 Nexus clean)
+name: Build NetHunter boot.img RMX1851 - WN722N v1 (v18 Nexus clean)
 
 on:
   workflow_dispatch:
@@ -136,6 +142,45 @@ jobs:
               "#ifdef CONFIG_PRODUCT_REALME_SDM710\n//Ming.Liu@PSW.CN.WiFi.Network.quality.1065762, 2016/10/09\n//add for: [monitor tcp info]\n#include <net/tcp.h>\n#endif /* CONFIG_PRODUCT_REALME_SDM710 */",
               "#include <net/tcp.h>",
               "sysctl.c include net/tcp.h")
+
+          # v18 - pola yang sama, 2 file baru dari error run v17:
+          #   1) mm/slub.c - helper count_free() dan node_nr_objs()
+          #      dijaga "#if SLUB_DEBUG || (SDM710 && SLAB_STAT_DEBUG)",
+          #      padahal dipakai get_slabinfo() yang dijaga CONFIG_SLABINFO.
+          #      Patch: tambah SLABINFO ke guard itu. Dipakai konteks
+          #      2 baris supaya hanya guard di line 2508 yang kena, BUKAN
+          #      guard yang sama di line 3478 (init list `full` - sengaja
+          #      dibiarkan mati seperti di build asli).
+          patch("mm/slub.c",
+              "#if defined(CONFIG_SLUB_DEBUG) || (defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_SLAB_STAT_DEBUG))\nstatic int count_free(struct page *page)",
+              "#if defined(CONFIG_SLUB_DEBUG) || defined(CONFIG_SLABINFO) || (defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_SLAB_STAT_DEBUG))\nstatic int count_free(struct page *page)",
+              "slub.c count_free/node_nr_objs")
+
+          #   2) fs/ext4/ext4.h - SEMUA deklarasi fitur async-discard
+          #      dijaga "#if SDM710 && EXT4_ASYNC_DISCARD_SUPPORT",
+          #      padahal dipakai fs/ext4/discard.c yang TIDAK dijaga guard.
+          #      Patch: buang bagian SDM710 dari guard itu di SEMUA tempat
+          #      (harus 5: #include "discard.h", #define
+          #      EXT4_MOUNT_ASYNC_DISCARD, struct discard_policy +
+          #      struct discard_cmd_control, field dcc_info/last_time/
+          #      interval_time di struct ext4_sb_info, dan blok
+          #      ext4_utilization dkk). Guard ASYNC_DISCARD_SUPPORT (=y)
+          #      dipertahankan.
+          def patch_all(path, old, new, label, expect):
+              with open(path) as f:
+                  s = f.read()
+              n = s.count(old)
+              if n != expect:
+                  print(f"PATCH GAGAL: {label}: pola ditemukan {n} kali, harus {expect}x")
+                  sys.exit(1)
+              with open(path, "w") as f:
+                  f.write(s.replace(old, new))
+              print(f"PATCH OK: {label} ({n}x)")
+
+          patch_all("fs/ext4/ext4.h",
+              "#if defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_EXT4_ASYNC_DISCARD_SUPPORT)",
+              "#if defined(CONFIG_EXT4_ASYNC_DISCARD_SUPPORT)",
+              "ext4.h async-discard guards", 5)
           PYEOF
           grep -n "hung_long_and_fatal_signal_pending" include/linux/sched.h | head -3
           grep -n "PF_OPPO_KILLING" include/linux/sched.h | head -3
@@ -338,10 +383,10 @@ jobs:
           ## end boot install
           AKEOF
           grep -E "^BLOCK=|split_boot|flash_boot" anykernel.sh
-          zip -r9 ../RMX1851-Nethunter-Nexus-v17.zip * -x .git README.md
+          zip -r9 ../RMX1851-Nethunter-Nexus-v18.zip * -x .git README.md
           cd ..
-          ls -lh RMX1851-Nethunter-Nexus-v17.zip
-          unzip -l RMX1851-Nethunter-Nexus-v17.zip | head -25
+          ls -lh RMX1851-Nethunter-Nexus-v18.zip
+          unzip -l RMX1851-Nethunter-Nexus-v18.zip | head -25
 
       - name: 10. Upload artifact (zip siap flash + Image mentah)
         if: success()
@@ -349,5 +394,5 @@ jobs:
         with:
           name: kernel-rmx1851-nethunter-wn722n
           path: |
-            RMX1851-Nethunter-Nexus-v17.zip
+            RMX1851-Nethunter-Nexus-v18.zip
             out/arch/arm64/boot/Image.gz-dtb
