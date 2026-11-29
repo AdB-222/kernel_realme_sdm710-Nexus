@@ -11,6 +11,20 @@
 #   qcacld : 5.2.022.10G = SAMA dengan Liquid 4.9.315 (alasan WiFi tidak mati)
 #
 # Pelajaran dari v10-v15 yang dipertahankan:
+#   - TOOLCHAIN: Proton Clang 13 (kdrag0n/proton-clang), BUKAN GCC 4.9.
+#     GCC 4.9 TIDAK BISA build source Nexus: include/linux/compiler-gcc.h:156
+#     menolak dengan "#error Sorry, your version of GCC is too old - please
+#     use 5.1 or newer." (run #5). Clang 13 adalah compiler ASLI Nexus
+#     (kernel string zip: "Proton clang version 13.0.0"), dan defconfig
+#     Nexus sudah cocok untuk Clang (CONFIG_LD_LLD=y -> link pakai ld.lld
+#     dari Proton Clang). Toolchain GCC 4.9 tetap di-clone hanya untuk
+#     binutils (as/ar/objcopy); vdso32 juga di-build pakai Clang
+#     (arch/arm64/kernel/vdso32/Makefile: CC_ARM32 = clang saat cc-name=clang).
+#   - CONFIG_LLVM_POLLY dimatikan (flag -mllvm/-polly hanya ada di Clang,
+#     tapi dimatikan saja supaya tidak ada variabel tambahan; ini cuma
+#     optimasi, bukan fitur kernel).
+#   - CONFIG_CC_STACKPROTECTOR dimatikan (tetap mati meski Clang mendukungnya,
+#     supaya tidak ada variabel tambahan; cuma fitur keamanan, bukan WiFi).
 #   - ATH/ATH9K_HTC =m (module), BUKAN =y -> v11 gagal link (simbol htc_* ganda
 #     dengan qcacld-3.0 built-in). Dongle di-load manual via insmod setelah flash.
 #   - DTB dari build sendiri, BUKAN DTB Liquid -> v12 bootloop karena DTB Liquid.
@@ -68,23 +82,37 @@ jobs:
           gcc --version | head -1
           ld --version | head -1
 
-      - name: 3. Clone GCC 4.9 toolchains
+      - name: 3. Clone Proton Clang 13 + GCC 4.9 binutils
         run: |
-          git clone --depth 1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 toolchain-aarch64
-          git clone --depth 1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 toolchain-arm
-          ls toolchain-aarch64/bin/aarch64-linux-android-gcc
-          ls toolchain-arm/bin/arm-linux-androideabi-gcc
+          # FIX run #5: GCC 4.9 TIDAK BISA build source Nexus - kernelnya sendiri
+          # menolak di include/linux/compiler-gcc.h:156:
+          #   "#error Sorry, your version of GCC is too old - please use 5.1 or newer."
+          # Jadi compiler utama diganti ke Proton Clang 13, compiler ASLI yang
+          # dipakai pembuat Nexus (lihat kernel string zip Nexus: "Proton clang
+          # version 13.0.0"). Toolchain GCC 4.9 tetap di-clone, tapi HANYA untuk
+          # binutils (as/ar/objcopy) - bukan sebagai compiler.
+          timeout 600 git clone --depth=1 https://github.com/kdrag0n/proton-clang.git proton-clang
+          ls proton-clang/bin/clang proton-clang/bin/ld.lld
+          proton-clang/bin/clang --version | head -2
+          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git toolchain-aarch64
+          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git toolchain-arm
+          ls toolchain-aarch64/bin/aarch64-linux-android-as
+          ls toolchain-arm/bin/arm-linux-androideabi-as
 
       - name: 4. Configure kernel (RMX1971-stock_defconfig + NetHunter)
         run: |
+          export PATH=$PWD/proton-clang/bin:$PWD/toolchain-aarch64/bin:$PWD/toolchain-arm/bin:$PATH
           export ARCH=arm64
           export SUBARCH=arm64
+          export CC=clang
+          export CLANG_TRIPLE=aarch64-linux-gnu-
           export CROSS_COMPILE=$PWD/toolchain-aarch64/bin/aarch64-linux-android-
           export CROSS_COMPILE_ARM32=$PWD/toolchain-arm/bin/arm-linux-androideabi-
           export HOSTCC=gcc
           export HOSTLD=ld
+          clang --version | head -1
           which gcc ld
-          make O=out ARCH=arm64 RMX1971-stock_defconfig
+          make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- RMX1971-stock_defconfig
           ./scripts/config --file out/.config \
             -e CONFIG_MAC80211 \
             -e CONFIG_CFG80211 \
@@ -137,7 +165,7 @@ jobs:
           ./scripts/config --file out/.config \
             --set-val CONFIG_LITTLE_CPU_MASK 0 \
             --set-val CONFIG_BIG_CPU_MASK 0
-          make O=out ARCH=arm64 olddefconfig
+          make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           # RMX1971-stock_defconfig tidak lengkap untuk Kconfig di branch
           # staging: ada simbol BARU tanpa nilai, sehingga silentoldconfig
           # di step build bertanya secara interaktif lalu abort
@@ -145,23 +173,26 @@ jobs:
           # Jawab semua pertanyaan dengan default (Enter) via oldconfig.
           # timeout 300: pengaman, supaya kalau ada prompt yang menolak
           # jawaban kosong, step gagal cepat (bukan menggantung berjam-jam).
-          timeout 300 bash -c 'yes "" | make O=out ARCH=arm64 oldconfig'
-          make O=out ARCH=arm64 olddefconfig
+          timeout 300 bash -c 'yes "" | make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- oldconfig'
+          make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=|CONFIG_LITTLE_CPU_MASK=|CONFIG_BIG_CPU_MASK=" out/.config
 
       - name: 5. Build kernel
         run: |
+          export PATH=$PWD/proton-clang/bin:$PWD/toolchain-aarch64/bin:$PWD/toolchain-arm/bin:$PATH
           export ARCH=arm64
           export SUBARCH=arm64
+          export CC=clang
+          export CLANG_TRIPLE=aarch64-linux-gnu-
           export CROSS_COMPILE=$PWD/toolchain-aarch64/bin/aarch64-linux-android-
           export CROSS_COMPILE_ARM32=$PWD/toolchain-arm/bin/arm-linux-androideabi-
           export HOSTCC=gcc
           export HOSTLD=ld
           # Pastikan .config sudah lengkap sebelum build, supaya
           # silentoldconfig di dalam make tidak bertanya lagi:
-          make O=out ARCH=arm64 olddefconfig
-          make O=out ARCH=arm64 -j$(nproc) Image.gz-dtb 2>&1 | tee build.log
-          make O=out ARCH=arm64 -j$(nproc) modules 2>&1 | tee -a build.log
+          make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) Image.gz-dtb 2>&1 | tee build.log
+          make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- -j$(nproc) modules 2>&1 | tee -a build.log
           ls -lh out/arch/arm64/boot/Image.gz-dtb
           mkdir -p modules
           find out -name "ath.ko" -o -name "ath9k_hw.ko" -o -name "ath9k_common.ko" -o -name "ath9k_htc.ko" -o -name "mac80211.ko" | while read f; do cp -v "$f" modules/; done
