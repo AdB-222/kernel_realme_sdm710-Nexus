@@ -1,26 +1,22 @@
-# Build NetHunter boot.img RMX1851 - WN722N v1 (v18 Nexus clean, from scratch)
+# Build NetHunter boot.img RMX1851 - WN722N v1 (v19 Nexus clean, from scratch)
 #
-# v18 = v17 + 2 patch source lagi (pola yang SAMA seperti v17: deklarasi
-# yang dijaga #ifdef CONFIG_PRODUCT_REALME_SDM710 dipakai kode yang TIDAK
-# dijaga guard itu, sementara confignya MATI seperti di build asli Nexus).
-#   Error baru di run v17 (step 6):
-#   - mm/slub.c:5972 'node_nr_objs' / 'count_free' tidak dikenal.
-#     Definisi keduanya di slub.c:2508 dijaga
-#     "#if SLUB_DEBUG || (SDM710 && SLAB_STAT_DEBUG)", padahal dipakai
-#     get_slabinfo() yang dijaga CONFIG_SLABINFO (=y). Patch: tambah
-#     "|| defined(CONFIG_SLABINFO)" ke guard itu. (Guard ke-2 yang sama
-#     di slub.c:3478 TIDAK disentuh: itu init list `full` yang memang
-#     tidak dipakai kalau statistik mati - sama seperti build asli.)
-#   - fs/ext4/discard.c: 'struct discard_policy' incomplete + 
-#     'ext4_utilization' tidak dikenal. Definisi keduanya di fs/ext4/ext4.h
-#     dijaga "#if SDM710 && EXT4_ASYNC_DISCARD_SUPPORT", padahal dipakai
-#     discard.c yang TIDAK dijaga guard. Patch: buang bagian SDM710 dari
-#     guard itu di SEMUA 5 tempat di ext4.h (bukan cuma 2 yang kelihatan
-#     di log - error discard.c terpotong di 20 error oleh -ferror-limit,
-#     jadi 3 tempat lain - #include "discard.h", #define
-#     EXT4_MOUNT_ASYNC_DISCARD, field dcc_info/last_time/interval_time
-#     di struct ext4_sb_info - bisa jadi error tersembunyi di baliknya).
-#     Guard ASYNC_DISCARD_SUPPORT-nya dipertahankan (fitur itu =y).
+# v19 = v18 + 2 patch source lagi (pola yang SAMA: deklarasi yang dijaga
+# #ifdef CONFIG_PRODUCT_REALME_SDM710 dipakai kode yang TIDAK dijaga guard
+# itu, sementara confignya MATI seperti di build asli Nexus).
+#   Error baru di run v18 (step 6):
+#   - mm/slub.c:2516 'total_objects' tidak ada di struct kmem_cache_node.
+#     Ini efek samping patch v18: helper node_nr_objs() sudah dibuka,
+#     tapi FIELD total_objects di mm/slab.h masih dijaga guard yang sama.
+#     Patch: tambah "|| defined(CONFIG_SLABINFO)" ke guard di mm/slab.h
+#     juga (perhatikan: di slab.h ada SPASI setelah "defined ").
+#   - fs/sdcardfs/dev.c:154,183 'oppo_flags' tidak ada di struct
+#     sdcardfs_inode_data + 'OPPO_PICTURE_BASE' tidak dikenal. Field dan
+#     5 define OPPO_PICTURE_* di fs/sdcardfs/sdcardfs.h dijaga
+#     "#ifdef CONFIG_PRODUCT_REALME_SDM710", padahal dipakai dev.c yang
+#     TIDAK dijaga. Patch: buka kedua guard itu di sdcardfs.h (define
+#     cuma konstanta, field cuma 4 byte; kode yang SET flag-nya di
+#     derived_perm.c tetap dijaga, jadi flag selalu 0 dan fitur
+#     rename-record itu inert - aman).
 #
 # MULAI DARI 0: fork dari source kernel Nexus, bukan HyperTeam / kssrao.
 #   Source : https://github.com/App-tester-ANAGHA/kernel_realme_sdm710-Nexus
@@ -72,14 +68,14 @@
 #     dipakai lalu ganti kernelnya (split_boot/flash_boot), jadi tidak
 #     butuh stock-boot.img di workflow.
 #
-# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v18 Nexus clean)
+# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v19 Nexus clean)
 #   > Run workflow > Run workflow. Tunggu ~8 menit. Kalau hijau, download artifact
 #   'kernel-rmx1851-nethunter-wn722n' - di dalamnya ada file ZIP SIAP FLASH
-#   'RMX1851-Nethunter-Nexus-v18.zip'. Flash zip itu lewat TWRP Install Zip
+#   'RMX1851-Nethunter-Nexus-v19.zip'. Flash zip itu lewat TWRP Install Zip
 #   (backup Boot+Dtbo dulu, wajib). Kalau merah, kirim NAMA STEP yang merah
-#   saja - v18 otomatis upload build-log.
+#   saja - v19 otomatis upload build-log.
 
-name: Build NetHunter boot.img RMX1851 - WN722N v1 (v18 Nexus clean)
+name: Build NetHunter boot.img RMX1851 - WN722N v1 (v19 Nexus clean)
 
 on:
   workflow_dispatch:
@@ -181,6 +177,34 @@ jobs:
               "#if defined(CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_EXT4_ASYNC_DISCARD_SUPPORT)",
               "#if defined(CONFIG_EXT4_ASYNC_DISCARD_SUPPORT)",
               "ext4.h async-discard guards", 5)
+
+          # v19 - pola yang sama, 2 file baru dari error run v18:
+          #   1) mm/slab.h - field nr_slabs/total_objects/full di struct
+          #      kmem_cache_node dijaga guard yang sama seperti helper
+          #      di slub.c; padahal dipakai node_nr_objs() yang sudah
+          #      dibuka di v18 (via get_slabinfo/SLABINFO). Tambah
+          #      SLABINFO ke guard itu juga. (Perhatikan: ada SPASI
+          #      setelah "defined " di guard slab.h ini.)
+          patch("mm/slab.h",
+              "#if defined(CONFIG_SLUB_DEBUG) || (defined (CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_SLAB_STAT_DEBUG))",
+              "#if defined(CONFIG_SLUB_DEBUG) || defined(CONFIG_SLABINFO) || (defined (CONFIG_PRODUCT_REALME_SDM710) && defined(CONFIG_SLAB_STAT_DEBUG))",
+              "slab.h kmem_cache_node fields")
+
+          #   2) fs/sdcardfs/sdcardfs.h - 5 define OPPO_PICTURE_* dan
+          #      field oppo_flags di struct sdcardfs_inode_data dijaga
+          #      "#ifdef CONFIG_PRODUCT_REALME_SDM710", padahal dipakai
+          #      fs/sdcardfs/dev.c yang TIDAK dijaga guard. Buka kedua
+          #      guard itu (define cuma konstanta, field cuma 4 byte;
+          #      kode yang SET flag-nya di derived_perm.c tetap dijaga,
+          #      jadi flag selalu 0 dan fitur rename-record itu inert).
+          patch("fs/sdcardfs/sdcardfs.h",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\n/* DCIM/Camera /DCIM/Screenshots */\n#define OPPO_PICTURE_BASE\t\t0x00000001\n/* /.ColorOSGalleryRecycler */\n#define OPPO_PICTURE_RECYCLER\t0x00000002\n/* /DCIM/MyAlbums */\n#define OPPO_PICTURE_ALBUMS\t\t0x00000004\n/* /Tencent/MicroMsg/WeiXin */\n#define OPPO_PICTURE_TENCENT_MM\t0x00000008\n/* /Tencent/QQ_Images /Tencent/QQfile_recv */\n#define OPPO_PICTURE_TENCENT_QQ\t0x00000010\n#endif /* CONFIG_PRODUCT_REALME_SDM710 */",
+              "/* DCIM/Camera /DCIM/Screenshots */\n#define OPPO_PICTURE_BASE\t\t0x00000001\n/* /.ColorOSGalleryRecycler */\n#define OPPO_PICTURE_RECYCLER\t0x00000002\n/* /DCIM/MyAlbums */\n#define OPPO_PICTURE_ALBUMS\t\t0x00000004\n/* /Tencent/MicroMsg/WeiXin */\n#define OPPO_PICTURE_TENCENT_MM\t0x00000008\n/* /Tencent/QQ_Images /Tencent/QQfile_recv */\n#define OPPO_PICTURE_TENCENT_QQ\t0x00000010",
+              "sdcardfs.h OPPO_PICTURE defines")
+          patch("fs/sdcardfs/sdcardfs.h",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\n\tunsigned int oppo_flags;\n#endif /* CONFIG_PRODUCT_REALME_SDM710 */",
+              "\tunsigned int oppo_flags;",
+              "sdcardfs.h oppo_flags field")
           PYEOF
           grep -n "hung_long_and_fatal_signal_pending" include/linux/sched.h | head -3
           grep -n "PF_OPPO_KILLING" include/linux/sched.h | head -3
@@ -383,10 +407,10 @@ jobs:
           ## end boot install
           AKEOF
           grep -E "^BLOCK=|split_boot|flash_boot" anykernel.sh
-          zip -r9 ../RMX1851-Nethunter-Nexus-v18.zip * -x .git README.md
+          zip -r9 ../RMX1851-Nethunter-Nexus-v19.zip * -x .git README.md
           cd ..
-          ls -lh RMX1851-Nethunter-Nexus-v18.zip
-          unzip -l RMX1851-Nethunter-Nexus-v18.zip | head -25
+          ls -lh RMX1851-Nethunter-Nexus-v19.zip
+          unzip -l RMX1851-Nethunter-Nexus-v19.zip | head -25
 
       - name: 10. Upload artifact (zip siap flash + Image mentah)
         if: success()
@@ -394,5 +418,5 @@ jobs:
         with:
           name: kernel-rmx1851-nethunter-wn722n
           path: |
-            RMX1851-Nethunter-Nexus-v18.zip
+            RMX1851-Nethunter-Nexus-v19.zip
             out/arch/arm64/boot/Image.gz-dtb
