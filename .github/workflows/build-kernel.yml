@@ -1,4 +1,20 @@
-# Build NetHunter boot.img RMX1851 - WN722N v1 (v16 Nexus clean, from scratch)
+# Build NetHunter boot.img RMX1851 - WN722N v1 (v17 Nexus clean, from scratch)
+#
+# v17 = v16 yang sudah HIJAU, dengan SATU perubahan: CONFIG_PRODUCT_REALME
+# DIMATIKAN lagi (kembali seperti config asli pembuat Nexus).
+#   Bukti: config ASLI dari zip Nexus-4.9.327 (dibaca dari IKCONFIG di dalam
+#   Image.gz-dtb zip itu) TIDAK mengandung CONFIG_PRODUCT_REALME sama sekali -
+#   jadi build asli yang bisa boot itu TIDAK PERNAH mengaktifkannya.
+#   v16 mengaktifkannya (fix run #6) dan hasilnya BOOTLOOP saat di-flash
+#   (2026-11-29). Config itu mengaktifkan kode khusus Realme X (RMX1901)
+#   yang tidak cocok di RMX1851 - itulah tersangka utama bootloop v16.
+#   Error compile run #6 yang dulu diatasi dengan config itu, di v17 diatasi
+#   dengan PATCH SOURCE (step 2): buka 2 penjaga #ifdef di
+#   include/linux/sched.h dan kernel/sysctl.c, supaya deklarasinya terlihat
+#   tanpa harus mengaktifkan config Realme-nya.
+#   LITTLE/BIG_CPU_MASK tetap 0: Kconfig Nexus sendiri menulis "Use 0 if you
+#   are unsure, which just results in this storing the bitmask of all
+#   available CPUs" - 0 itu aman, bukan penyebab bootloop.
 #
 # MULAI DARI 0: fork dari source kernel Nexus, bukan HyperTeam / kssrao.
 #   Source : https://github.com/App-tester-ANAGHA/kernel_realme_sdm710-Nexus
@@ -50,14 +66,14 @@
 #     dipakai lalu ganti kernelnya (split_boot/flash_boot), jadi tidak
 #     butuh stock-boot.img di workflow.
 #
-# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v16 Nexus clean)
+# Cara pakai: Actions > Build NetHunter boot.img RMX1851 - WN722N v1 (v17 Nexus clean)
 #   > Run workflow > Run workflow. Tunggu ~8 menit. Kalau hijau, download artifact
 #   'kernel-rmx1851-nethunter-wn722n' - di dalamnya ada file ZIP SIAP FLASH
-#   'RMX1851-Nethunter-Nexus-v16.zip'. Flash zip itu lewat TWRP Install Zip
+#   'RMX1851-Nethunter-Nexus-v17.zip'. Flash zip itu lewat TWRP Install Zip
 #   (backup Boot+Dtbo dulu, wajib). Kalau merah, kirim NAMA STEP yang merah
-#   saja - v16 otomatis upload build-log.
+#   saja - v17 otomatis upload build-log.
 
-name: Build NetHunter boot.img RMX1851 - WN722N v1 (v16 Nexus clean)
+name: Build NetHunter boot.img RMX1851 - WN722N v1 (v17 Nexus clean)
 
 on:
   workflow_dispatch:
@@ -74,7 +90,58 @@ jobs:
         with:
           ref: staging
 
-      - name: 2. Install build tools
+      - name: 2. Patch Realme guards in source (fix run #6 TANPA config Realme)
+        run: |
+          # v16 bootloop karena CONFIG_PRODUCT_REALME_SDM710=y (fix run #6).
+          # Config asli Nexus TIDAK PERNAH mengaktifkannya (bukti: IKCONFIG
+          # dari zip Nexus-4.9.327). Di v17 config itu DIMATIKAN lagi, dan
+          # error compile run #6 diperbaiki di sini, langsung di source:
+          #   1) include/linux/sched.h - deklarasi
+          #      hung_long_and_fatal_signal_pending() dan #define
+          #      PF_OPPO_KILLING dijaga #ifdef CONFIG_PRODUCT_REALME_SDM710,
+          #      padahal mm/oom_kill.c dan fs/super.c memakainya TANPA guard.
+          #      Patch: buang guard itu (2 tempat), fungsinya tetap sama.
+          #   2) kernel/sysctl.c - #include <net/tcp.h> dijaga guard yang
+          #      sama, padahal fungsi proc_do_tcpinfoprint() (yang pakai
+          #      tcp_hashinfo/tcp_get_info) TIDAK dijaga guard (guard di
+          #      sekitarnya sudah di-comment out). Patch: buang guard itu.
+          # Semua guard SDM710 lainnya dibiarkan apa adanya: kode yang dijaga
+          # guard itu ikut mati bersama confignya, persis seperti di build
+          # asli Nexus - tidak ada error, tidak ada kode Realme X yang jalan.
+          python3 - << 'PYEOF'
+          import sys
+
+          def patch(path, old, new, label):
+              with open(path) as f:
+                  s = f.read()
+              n = s.count(old)
+              if n != 1:
+                  print(f"PATCH GAGAL: {label}: pola ditemukan {n} kali, harus 1x")
+                  sys.exit(1)
+              with open(path, "w") as f:
+                  f.write(s.replace(old, new))
+              print(f"PATCH OK: {label}")
+
+          patch("include/linux/sched.h",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\n#define PF_OPPO_KILLING\t0x00000001\n#endif",
+              "#define PF_OPPO_KILLING\t0x00000001",
+              "sched.h PF_OPPO_KILLING")
+
+          patch("include/linux/sched.h",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\nstatic inline int hung_long_and_fatal_signal_pending(struct task_struct *p)\n{\n#ifdef CONFIG_DETECT_HUNG_TASK\n\treturn fatal_signal_pending(p) && (p->flags & PF_OPPO_KILLING);\n#else\n\treturn 0;\n#endif\n}\n#endif",
+              "static inline int hung_long_and_fatal_signal_pending(struct task_struct *p)\n{\n#ifdef CONFIG_DETECT_HUNG_TASK\n\treturn fatal_signal_pending(p) && (p->flags & PF_OPPO_KILLING);\n#else\n\treturn 0;\n#endif\n}",
+              "sched.h hung_long_and_fatal_signal_pending")
+
+          patch("kernel/sysctl.c",
+              "#ifdef CONFIG_PRODUCT_REALME_SDM710\n//Ming.Liu@PSW.CN.WiFi.Network.quality.1065762, 2016/10/09\n//add for: [monitor tcp info]\n#include <net/tcp.h>\n#endif /* CONFIG_PRODUCT_REALME_SDM710 */",
+              "#include <net/tcp.h>",
+              "sysctl.c include net/tcp.h")
+          PYEOF
+          grep -n "hung_long_and_fatal_signal_pending" include/linux/sched.h | head -3
+          grep -n "PF_OPPO_KILLING" include/linux/sched.h | head -3
+          grep -n "include <net/tcp.h>" kernel/sysctl.c | head -3
+
+      - name: 3. Install build tools
         run: |
           sudo apt-get update -y
           sudo apt-get install -y build-essential binutils gcc g++ libc6-dev git ccache python3 python-is-python3 bc bison flex libssl-dev libelf-dev
@@ -82,7 +149,7 @@ jobs:
           gcc --version | head -1
           ld --version | head -1
 
-      - name: 3. Clone Proton Clang 13 + GCC 4.9 binutils
+      - name: 4. Clone Proton Clang 13 + GCC 4.9 binutils
         run: |
           # FIX run #5: GCC 4.9 TIDAK BISA build source Nexus - kernelnya sendiri
           # menolak di include/linux/compiler-gcc.h:156:
@@ -99,7 +166,7 @@ jobs:
           ls toolchain-aarch64/bin/aarch64-linux-android-as
           ls toolchain-arm/bin/arm-linux-androideabi-as
 
-      - name: 4. Configure kernel (RMX1971-stock_defconfig + NetHunter)
+      - name: 5. Configure kernel (RMX1971-stock_defconfig + NetHunter)
         run: |
           export PATH=$PWD/proton-clang/bin:$PWD/toolchain-aarch64/bin:$PWD/toolchain-arm/bin:$PATH
           export ARCH=arm64
@@ -133,26 +200,10 @@ jobs:
             -m CONFIG_ATH9K_COMMON \
             -m CONFIG_ATH9K_HTC \
             -d CONFIG_ANDROID_PARANOID_NETWORK
-          # FIX run #6 (step 5 gagal di mm/oom_kill.c, fs/super.c, kernel/sysctl.c):
-          #   "error: implicit declaration of function
-          #    'hung_long_and_fatal_signal_pending'" dan
-          #   "error: use of undeclared identifier 'tcp_hashinfo'"
-          # Penyebab: kode Realme/OPPO di kernel ini dijaga oleh
-          #   #ifdef CONFIG_PRODUCT_REALME_SDM710
-          # (deklarasi di include/linux/sched.h:3781, dan
-          #  #include <net/tcp.h> di kernel/sysctl.c:70). Tapi defconfig
-          # RMX1971-stock_defconfig TIDAK mengaktifkan config itu, jadi
-          # deklarasinya tersembunyi sementara kode yang memakainya tetap
-          # di-compile -> error. Build asli Nexus (zip 4.9.327) pasti
-          # mengaktifkannya, kalau tidak zip itu tidak akan pernah jadi.
-          # WAJIB aktifkan keduanya: SDM710 berada di dalam
-          # "if PRODUCT_REALME" (arch/arm64/realme/Kconfig), jadi kalau
-          # cuma SDM710 yang di-set, olddefconfig akan membuangnya lagi.
-          # Choice "Realme device" otomatis memilih RMX1901 (satu-satunya
-          # pilihan, Realme X) - tidak apa-apa, itu kode SDM710-Common.
-          ./scripts/config --file out/.config \
-            -e CONFIG_PRODUCT_REALME \
-            -e CONFIG_PRODUCT_REALME_SDM710
+          # v17: CONFIG_PRODUCT_REALME / SDM710 SENGAJA TIDAK diaktifkan.
+          # Config asli Nexus (IKCONFIG zip 4.9.327) tidak punya config itu,
+          # dan v16 BOOTLOOP saat mengaktifkannya. Error compile run #6
+          # sudah diperbaiki lewat PATCH SOURCE di step 2, bukan lewat config.
           # FIX run #4 (step 5 gagal di scripts/mod/empty.o):
           #   "real-aarch64-linux-android-gcc: error: unrecognized command
           #    line option '-mllvm'" (+ semua '-polly-*')
@@ -195,9 +246,9 @@ jobs:
           # jawaban kosong, step gagal cepat (bukan menggantung berjam-jam).
           timeout 300 bash -c 'yes "" | make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- oldconfig'
           make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=|CONFIG_LITTLE_CPU_MASK=|CONFIG_BIG_CPU_MASK=|CONFIG_PRODUCT_REALME_SDM710=|CONFIG_PRODUCT_REALME=" out/.config
+          grep -E "CONFIG_MAC80211=|CONFIG_ATH9K_HTC=|CONFIG_QCA_CLD_WLAN=|CONFIG_LOCALVERSION=|CONFIG_LITTLE_CPU_MASK=|CONFIG_BIG_CPU_MASK=" out/.config
 
-      - name: 5. Build kernel
+      - name: 6. Build kernel
         run: |
           export PATH=$PWD/proton-clang/bin:$PWD/toolchain-aarch64/bin:$PWD/toolchain-arm/bin:$PATH
           export ARCH=arm64
@@ -218,7 +269,7 @@ jobs:
           find out -name "ath.ko" -o -name "ath9k_hw.ko" -o -name "ath9k_common.ko" -o -name "ath9k_htc.ko" -o -name "mac80211.ko" | while read f; do cp -v "$f" modules/; done
           ls -lh modules/
 
-      - name: 6. Show build errors on failure
+      - name: 7. Show build errors on failure
         if: failure()
         run: |
           echo "=== ERROR LINES ==="
@@ -226,14 +277,14 @@ jobs:
           echo "=== TAIL ==="
           tail -60 build.log
 
-      - name: 7. Upload build log on failure
+      - name: 8. Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: build.log
 
-      - name: 8. Pack flashable AnyKernel3 zip (siap flash, seperti v9)
+      - name: 9. Pack flashable AnyKernel3 zip (siap flash, seperti v9)
         if: success()
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel
@@ -287,16 +338,16 @@ jobs:
           ## end boot install
           AKEOF
           grep -E "^BLOCK=|split_boot|flash_boot" anykernel.sh
-          zip -r9 ../RMX1851-Nethunter-Nexus-v16.zip * -x .git README.md
+          zip -r9 ../RMX1851-Nethunter-Nexus-v17.zip * -x .git README.md
           cd ..
-          ls -lh RMX1851-Nethunter-Nexus-v16.zip
-          unzip -l RMX1851-Nethunter-Nexus-v16.zip | head -25
+          ls -lh RMX1851-Nethunter-Nexus-v17.zip
+          unzip -l RMX1851-Nethunter-Nexus-v17.zip | head -25
 
-      - name: 9. Upload artifact (zip siap flash + Image mentah)
+      - name: 10. Upload artifact (zip siap flash + Image mentah)
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: kernel-rmx1851-nethunter-wn722n
           path: |
-            RMX1851-Nethunter-Nexus-v16.zip
+            RMX1851-Nethunter-Nexus-v17.zip
             out/arch/arm64/boot/Image.gz-dtb
