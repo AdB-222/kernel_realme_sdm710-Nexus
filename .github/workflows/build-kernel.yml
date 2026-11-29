@@ -105,6 +105,19 @@ jobs:
             -m CONFIG_ATH9K_COMMON \
             -m CONFIG_ATH9K_HTC \
             -d CONFIG_ANDROID_PARANOID_NETWORK
+          # FIX run #4 (step 5 gagal di scripts/mod/empty.o):
+          #   "real-aarch64-linux-android-gcc: error: unrecognized command
+          #    line option '-mllvm'" (+ semua '-polly-*')
+          # Defconfig Nexus mengaktifkan CONFIG_LLVM_POLLY=y - flag optimasi
+          # Polly yang HANYA ada di Clang/LLVM (compiler asli Nexus, Proton
+          # Clang 13). GCC 4.9 tidak kenal flag -mllvm/-polly, jadi SEMUA
+          # file .c gagal compile. Matikan Polly: ini cuma optimasi compiler,
+          # bukan fitur kernel - tidak pengaruh ke WiFi, dongle, atau injection.
+          # (Catatan: ini juga penyebab ASLI error stack-protector di run #3 -
+          #  tes kompilernya gagal karena flag Polly ini, bukan karena
+          #  -fstack-protector-strong itu sendiri.)
+          ./scripts/config --file out/.config \
+            -d CONFIG_LLVM_POLLY
           # FIX run #3 (step 5 gagal di prepare-compiler-check):
           #   "Cannot use CONFIG_CC_STACKPROTECTOR_STRONG:
           #    -fstack-protector-strong not supported by compiler"
