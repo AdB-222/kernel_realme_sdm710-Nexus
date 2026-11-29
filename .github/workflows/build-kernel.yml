@@ -105,6 +105,18 @@ jobs:
             -m CONFIG_ATH9K_COMMON \
             -m CONFIG_ATH9K_HTC \
             -d CONFIG_ANDROID_PARANOID_NETWORK
+          # FIX run #3 (step 5 gagal di prepare-compiler-check):
+          #   "Cannot use CONFIG_CC_STACKPROTECTOR_STRONG:
+          #    -fstack-protector-strong not supported by compiler"
+          # Defconfig Nexus mengaktifkan STRONG (dibuat untuk Proton Clang 13),
+          # tapi GCC 4.9 di workflow ini menolak flag itu di tes kompilernya.
+          # Solusi: matikan stack protector sepenuhnya. Ini HANYA fitur
+          # keamanan kernel (anti buffer-overflow), BUKAN fitur WiFi atau
+          # injection - tidak pengaruh ke dongle WN722N atau WiFi internal.
+          # Dengan master switch mati, tes kompiler itu di-skip total.
+          ./scripts/config --file out/.config \
+            -d CONFIG_CC_STACKPROTECTOR_STRONG \
+            -d CONFIG_CC_STACKPROTECTOR
           # Dua simbol ini tidak punya nilai default di Kconfig Nexus
           # (arch/arm64/Kconfig: "Use 0 if you are unsure"), jadi harus
           # diisi manual - kalau tidak, oldconfig bertanya tanpa henti
